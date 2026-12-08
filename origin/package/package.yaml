@@ -1,0 +1,8 @@
+description: "home.lapidary.me — Lapidary Home origin: connects ESP8266 home bridges to the Lapidary Home app"
+kind: live
+backup:
+  # data/origin holds the SQLite database (WAL): homes, keys, app tokens
+  before:
+    - docker compose stop origin
+  after:
+    - docker compose start origin

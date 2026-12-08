@@ -1,0 +1,5 @@
+.git
+data
+package
+scripts
+*_test.go

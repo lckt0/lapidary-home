@@ -1,0 +1,37 @@
+# lapidary-home — Lapidary Home origin (home.lapidary.me): relays the ESP8266 bridges of Lapidary Home
+# meshes to the Lapidary Home app. Proxied by Cloudflare; only Cloudflare addresses are accepted.
+name: lapidary-home
+
+x-log: &log
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  origin:
+    build: ./src
+    image: lapidarydev/lapidary-home-origin:local
+    container_name: lapidary-home
+    <<: *log
+    restart: unless-stopped
+    environment:
+      LH_TRUST_PROXY: "true"
+    volumes:
+      - ./data/origin:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    networks: [proxy]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: proxy
+      traefik.http.routers.lhome.rule: Host(`${DOMAIN}`)
+      traefik.http.routers.lhome.entrypoints: websecure
+      traefik.http.routers.lhome.tls.certresolver: le
+      traefik.http.routers.lhome.middlewares: lhome-cf-only
+      traefik.http.middlewares.lhome-cf-only.ipallowlist.sourcerange: ${CF_IP_RANGES}
+      traefik.http.services.lhome.loadbalancer.server.port: "8080"
+
+networks:
+  proxy: { external: true }
