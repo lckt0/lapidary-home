@@ -303,6 +303,44 @@ void migrateChannel() {
   scheduleRestart(3000);
 }
 
+// ---------- serial console ----------
+// Setup and debugging over USB without joining the mesh AP (115200 baud):
+//   status                                   device list and cloud state
+//   {"cmd":"bridge","args":{"ssid":"..."}}   any node/device command on this node
+
+String consoleLine;
+
+void runConsoleLine(const String& line) {
+  if (line == "status") {
+    JsonDocument doc;
+    buildDeviceList(doc);
+    serializeJson(doc, Serial);
+    Serial.println();
+    return;
+  }
+  JsonDocument doc;
+  if (deserializeJson(doc, line)) {
+    Serial.println("console: expected \"status\" or {\"cmd\":...,\"args\":{...}}");
+    return;
+  }
+  const char* error = executeCommand(doc["cmd"] | "", doc["args"].as<JsonObjectConst>());
+  Serial.printf("console: %s\n", error ? error : "ok");
+}
+
+void pollConsole() {
+  while (Serial.available()) {
+    char c = (char)Serial.read();
+    if (c == '\r') continue;
+    if (c == '\n') {
+      consoleLine.trim();
+      if (consoleLine.length()) runConsoleLine(consoleLine);
+      consoleLine = "";
+    } else if (consoleLine.length() < 512) {
+      consoleLine += c;
+    }
+  }
+}
+
 // ---------- setup ----------
 
 void setupMesh() {
@@ -482,6 +520,7 @@ void loop() {
 
   cloudLoop();
   device.update();
+  pollConsole();
 
   migrateChannel();
   huntChannel();
