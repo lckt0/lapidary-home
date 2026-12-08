@@ -228,7 +228,7 @@ Güncelleme başlarken motor durur.
 | `src/curtain.*` | Step motor, kalibrasyon, fiziksel düğme |
 | `src/settings.*` | EEPROM'da kalıcı ayarlar (1.0.x ayarları otomatik taşınır) |
 | `src/cloud.*` | Köprünün origin bağlantısı (WebSocket, HMAC imzalı) |
-| `src/web.*`, `src/web_ui.h` | HTTP API ve web arayüzü |
+| `src/web.*`, `src/web_ui.html` | HTTP API ve web arayüzü |
 | `docs/protocol.md` | Lapidary Home Protocol |
 | `docs/cloud.md` | Köprü ↔ origin ↔ uygulama protokolü |
 | `origin/` | Origin sunucusu (Go), sunucu paketi ve `fake-bridge` simülatörü |

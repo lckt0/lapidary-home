@@ -165,6 +165,6 @@ Web arayüzü bu uçları kullanır; başka istemciler de kullanabilir.
    (`type()`, `command()`, `fillState()` ...).
 2. `src/main.cpp` içinde `Curtain curtain;` yerine bu sınıfı kullanın
    (ya da derleme bayrağıyla seçin).
-3. Web arayüzünde (`src/web_ui.h`) bu tür için bir `<template>` ekleyin.
+3. Web arayüzünde (`src/web_ui.html`) bu tür için bir `<template>` ekleyin.
    Eklenmezse cihaz genel kartla (ad, durum JSON'u) görünür ve diğer düğümler
    onu yine de tablolarında tutar.

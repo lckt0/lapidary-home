@@ -10,7 +10,7 @@
 #include "cloud.h"
 #include "node.h"
 #include "settings.h"
-#include "web_ui.h"
+#include "web_ui_gz.h"
 
 namespace {
 
@@ -148,7 +148,9 @@ void handleNotFound(AsyncWebServerRequest* request) {
 
 void setupWebServer() {
   server.on("/", HTTP_GET, [](AsyncWebServerRequest* request) {
-    request->send(200, "text/html", reinterpret_cast<const uint8_t*>(WEB_UI), strlen_P(WEB_UI));
+    AsyncWebServerResponse* response = request->beginResponse(200, "text/html", WEB_UI_GZ, WEB_UI_GZ_LEN);
+    response->addHeader("Content-Encoding", "gzip");
+    request->send(response);
   });
   server.on("/api/devices", HTTP_GET, handleDevices);
   server.on("/api/cmd", HTTP_POST, handleCommand);
