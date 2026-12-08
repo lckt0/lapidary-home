@@ -3,8 +3,8 @@
 #include <ArduinoJson.h>
 #include <ESP8266WiFi.h>
 #include <WebSocketsClient.h>
-#include <bearssl/bearssl_hmac.h>
 
+#include "cloud_crypto.h"
 #include "node.h"
 #include "settings.h"
 
@@ -56,55 +56,9 @@ bool allowed(const char* cmd) {
   return false;
 }
 
-// ---------- crypto helpers ----------
+// ---------- crypto ----------
 
-class Hmac {
- public:
-  Hmac(const uint8_t* key, size_t len) {
-    br_hmac_key_init(&kc_, &br_sha256_vtable, key, len);
-    br_hmac_init(&ctx_, &kc_, 0);
-  }
-  Hmac& add(const char* s) { return add(s, strlen(s)); }
-  Hmac& add(const char* s, size_t len) {
-    br_hmac_update(&ctx_, s, len);
-    return *this;
-  }
-  void finish(uint8_t out[32]) { br_hmac_out(&ctx_, out); }
-
- private:
-  br_hmac_key_context kc_;
-  br_hmac_context ctx_;
-};
-
-void toHex(const uint8_t* data, size_t len, char* out) {
-  static const char digits[] = "0123456789abcdef";
-  for (size_t i = 0; i < len; i++) {
-    out[2 * i] = digits[data[i] >> 4];
-    out[2 * i + 1] = digits[data[i] & 15];
-  }
-  out[2 * len] = '\0';
-}
-
-int hexValue(char c) {
-  if (c >= '0' && c <= '9') return c - '0';
-  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-  return -1;
-}
-
-bool fromHex(const char* hex, uint8_t* out, size_t len) {
-  for (size_t i = 0; i < len; i++) {
-    int hi = hexValue(hex[2 * i]), lo = hexValue(hex[2 * i + 1]);
-    if (hi < 0 || lo < 0) return false;
-    out[i] = (uint8_t)(hi << 4 | lo);
-  }
-  return true;
-}
-
-bool equalConstantTime(const char* a, const char* b, size_t len) {
-  uint8_t diff = 0;
-  for (size_t i = 0; i < len; i++) diff |= (uint8_t)(a[i] ^ b[i]);
-  return diff == 0;
-}
+using namespace cloudcrypto;
 
 void randomNonce(char out[33]) {
   uint8_t bytes[16];
@@ -112,13 +66,8 @@ void randomNonce(char out[33]) {
   toHex(bytes, sizeof(bytes), out);
 }
 
-// Frame tag: first 16 bytes of HMAC(session, dir ":" counter ":" body), hex.
 void frameTag(char dir, uint32_t counter, const char* body, size_t len, char out[TAG_HEX + 1]) {
-  char prefix[16];
-  snprintf(prefix, sizeof(prefix), "%c:%u:", dir, (unsigned)counter);
-  uint8_t mac[32];
-  Hmac(sessionKey, sizeof(sessionKey)).add(prefix).add(body, len).finish(mac);
-  toHex(mac, TAG_HEX / 2, out);
+  cloudcrypto::frameTag(sessionKey, dir, counter, body, len, out);
 }
 
 // ---------- sending ----------
@@ -194,7 +143,7 @@ void handleHandshake(const char* text) {
     copyString(serverNonce, sizeof(serverNonce), sn);
     randomNonce(deviceNonce);
     uint8_t mac[32];
-    Hmac(homeKey, sizeof(homeKey)).add("lh1|dev|").add(serverNonce).add("|").add(deviceNonce).finish(mac);
+    handshakeMac(homeKey, "lh1|dev|", serverNonce, deviceNonce, mac);
     char macHex[65];
     toHex(mac, sizeof(mac), macHex);
     JsonDocument hello;
@@ -208,7 +157,7 @@ void handleHandshake(const char* text) {
     ws.sendTXT(out);
   } else if (strcmp(type, "welcome") == 0) {
     uint8_t mac[32];
-    Hmac(homeKey, sizeof(homeKey)).add("lh1|srv|").add(deviceNonce).add("|").add(serverNonce).finish(mac);
+    handshakeMac(homeKey, "lh1|srv|", deviceNonce, serverNonce, mac);
     char expected[65];
     toHex(mac, sizeof(mac), expected);
     const char* got = doc["mac"] | "";
@@ -217,12 +166,7 @@ void handleHandshake(const char* text) {
       ws.disconnect();
       return;
     }
-    Hmac(homeKey, sizeof(homeKey))
-        .add("lh1|session|")
-        .add(serverNonce)
-        .add("|")
-        .add(deviceNonce)
-        .finish(sessionKey);
+    handshakeMac(homeKey, "lh1|session|", serverNonce, deviceNonce, sessionKey);
     authed = true;
     sentFrames = receivedFrames = 0;
     backoff = BACKOFF_MIN_MS;
@@ -310,7 +254,7 @@ void checkPending() {
 bool validHex(const char* s, size_t len) {
   if (!s || strlen(s) != len) return false;
   for (size_t i = 0; i < len; i++) {
-    if (hexValue(s[i]) < 0) return false;
+    if (cloudcrypto::hexValue(s[i]) < 0) return false;
   }
   return true;
 }
