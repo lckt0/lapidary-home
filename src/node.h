@@ -24,5 +24,9 @@ uint32_t queueRemoteCommand(uint32_t to, const String& cmd, JsonObjectConst args
 const lhp::CommandResult* findResult(uint32_t seq);
 
 void scheduleRestart(uint32_t delayMs);
+// True if this node is configured as the home Wi-Fi bridge.
+bool bridgeMode();
+// True while the device moves (no blocking work then).
+bool deviceActive();
 // Stops the device right away (before a firmware update).
 void haltDevice();

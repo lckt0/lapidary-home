@@ -91,11 +91,13 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--muted);margin:6px 0 0}
     <h3>Ad</h3>
     <input data-f="newName" type="text" maxlength="32" placeholder="ör. Salon perdesi">
     <div class="row"><button data-a="rename">Adı kaydet</button></div>
-    <h3>Ev Wi-Fi köprüsü</h3>
-    <div class="help">Bu düğüm ev modemine bağlanır; evdeki telefonlar tüm cihazlara bu düğümün adresinden ulaşır. Evde yalnızca bir köprü yeterli. Düğüm yeniden başlar; mesh modemin kanalına taşınır.</div>
+    <h3>Ev Wi-Fi ve internet</h3>
+    <div class="help">Bu düğüm ev modemine bağlanır ve origin sunucusu üzerinden tüm cihazları internete açar; evdeki telefonlar da bu düğümün adresinden ulaşır. Evde yalnızca bir köprü yeterli. Düğüm yeniden başlar; mesh modemin kanalına taşınır. Şifreyi her kayıtta yeniden girin.</div>
     <label>Modem ağ adı (boş = köprü kapalı)</label><input data-f="bSsid" type="text" maxlength="32">
     <label>Modem şifresi</label><input data-f="bPass" type="password" maxlength="64">
+    <label>Origin (boş = internet yok, yalnız ev ağı)</label><input data-f="bOrigin" type="text" maxlength="95" placeholder="https://home.lapidary.me">
     <div class="row"><button data-a="bridge">Köprüyü kaydet</button><button data-a="restart">Yeniden başlat</button></div>
+    <div class="help" data-f="pair" style="word-break:break-all"></div>
     <pre data-f="node"></pre>
   </details>
 </div>
@@ -114,6 +116,13 @@ const $=id=>document.getElementById(id);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const ERR={not_calibrated:'Önce kalibrasyon yapın.',busy:'Motor hareket ediyor; önce durdurun.',bad_args:'Geçersiz değer.',unknown_cmd:'Cihaz bu komutu tanımıyor.',open_not_positive:'Açık uç, kapalı ucun ▶ tarafında olmalı; yönü ters çevirin.',timeout:'Cihaz yanıt vermedi.',update_failed:'Güncelleme başarısız.',not_found:'Bulunamadı.'};
 const TYPES={curtain:'Perde'};
+const DEFAULT_ORIGIN='https://home.lapidary.me';
+const CLOUD={off:'kapalı',wifi:'modem bekleniyor',connecting:'bağlanıyor',online:'bağlı',rejected:'origin reddetti (ev henüz uygulamaya eklenmedi ya da anahtar yanlış)'};
+let localCloud=null;
+const hex=n=>Array.from(crypto.getRandomValues(new Uint8Array(n)),b=>b.toString(16).padStart(2,'0')).join('');
+function showPair(t,code){
+  t.f('pair').textContent=code?'Eşleştirme kodu (Lapidary Home uygulaması → Ev ekle → Kod ile; bu kodu bilen evi yönetir): '+code:'';
+}
 const cards={};
 let selfId=0, meshLoaded=false;
 
@@ -142,6 +151,7 @@ function nodeText(d){
   if(n.ap)l.push('Mesh adresi: http://'+n.ap+'/');
   if(n.host)l.push('mDNS: http://'+n.host+'.local/');
   if(n.bridge)l.push('Köprü: '+n.bridgeSsid+(n.bridgeUp?' · bağlı · '+n.sta:' · bağlanamadı'));
+  if(n.origin)l.push('İnternet: '+n.origin+' · '+(CLOUD[n.cloud]||n.cloud));
   l.push('Kanal '+n.channel+' · komşu '+n.peers+' · boş bellek '+n.heap+' B · açık '+Math.round((n.uptime||0)/60)+' dk');
   if(d.type!=='curtain')l.push('Durum: '+JSON.stringify(d.state));
   return l.join('\n');
@@ -160,9 +170,20 @@ function makeCard(d){
   });
   act('rename',()=>send(t.devId,'rename',{name:f('newName').value.trim()},t).then(ok=>{if(ok)t.loaded=false}));
   act('bridge',()=>{
-    const ssid=f('bSsid').value.trim();
+    const ssid=f('bSsid').value.trim(), origin=f('bOrigin').value.trim().replace(/\/+$/,'');
+    const n=t.node||{}, args={ssid,password:f('bPass').value};
+    let code='';
+    if(ssid&&origin){
+      if(!/^https?:\/\/[^\/?#@\s]+$/.test(origin)){t.f('msg').textContent='Origin "https://alan.adı" biçiminde olmalı.';return}
+      if(origin!==n.origin||!n.home){
+        const c=t.devId===selfId&&localCloud&&localCloud.key?localCloud:null;
+        const home=c?c.home:hex(8), key=c?c.key:hex(32);
+        Object.assign(args,{origin,home,key});
+        code='lhome:1:'+home+':'+key+':'+origin;
+      }
+    }else if(n.origin){args.origin=''}
     if(!confirm(ssid?'Düğüm "'+ssid+'" ağına köprü olarak yeniden başlasın mı?':'Köprü kapatılıp düğüm yeniden başlasın mı?'))return;
-    send(t.devId,'bridge',{ssid,password:f('bPass').value},t);
+    send(t.devId,'bridge',args,t).then(ok=>{if(ok&&code)showPair(t,code)});
   });
   act('restart',()=>{if(confirm('Düğüm yeniden başlasın mı?'))send(t.devId,'restart',null,t)});
   const s=f('slider');
@@ -176,6 +197,7 @@ function makeCard(d){
 function update(t,d){
   const f=t.f, s=d.state||{};
   t.devId=d.id;
+  t.node=d.node||{};
   t.classList.toggle('on',d.online);
   t.classList.toggle('off',!d.online);
   f('name').textContent=d.name||(TYPES[d.type]||d.type);
@@ -193,6 +215,8 @@ function update(t,d){
     f('speed').value=s.speed;f('accel').value=s.accel;f('invert').checked=!!s.invert;
     f('newName').value=d.name||'';
     f('bSsid').value=(d.node&&d.node.bridgeSsid)||'';
+    f('bOrigin').value=(d.node&&d.node.origin)||DEFAULT_ORIGIN;
+    if(d.local&&localCloud&&localCloud.key&&localCloud.origin)showPair(t,'lhome:1:'+localCloud.home+':'+localCloud.key+':'+localCloud.origin);
     t.loaded=true;
   }
 }
@@ -236,7 +260,10 @@ $('fwSend').onclick=async()=>{
   }catch(e){$('fwMsg').textContent='Bağlantı hatası.'}
 };
 
-async function loop(){await refresh();setTimeout(loop,1000)}
+async function loop(){
+  if(!localCloud){try{localCloud=await (await fetch('/api/cloud')).json()}catch(e){}}
+  await refresh();setTimeout(loop,1000)
+}
 loop();
 </script>
 </body></html>)HTML";

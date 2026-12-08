@@ -6,9 +6,11 @@ aralarında bir **mesh** ağı kurar; telefon herhangi bir karta bağlanıp tek 
 sayfadan **bütün** cihazları görür ve yönetir. İlk cihaz türü motorlu perdedir.
 
 - Tek bir kart da tek başına çalışır: modem ya da başka kart gerekmez.
-- Uygulama yok: kartların sunduğu, telefona uygun bir web sayfası var.
+- Kartların sunduğu, telefona uygun bir web sayfası var; ayrıca **Lapidary
+  Home** Android uygulaması (`lapidary-home-android`) evi internetten yönetir.
 - İstenirse bir kart ev Wi-Fi'ına **köprü** olur; o zaman evdeki telefonlar
-  da sisteme ev ağından ulaşır.
+  da sisteme ev ağından ulaşır. Köprüye bir **origin** sunucusu verilirse
+  bütün cihazlar internet üzerinden de yönetilir (bkz. *İnternetten yönetim*).
 - Mesajlaşma, yeni cihaz türleri eklenebilsin diye küçük bir JSON protokolüyle
   yapılır: [docs/protocol.md](docs/protocol.md).
 
@@ -155,6 +157,39 @@ Notlar:
 - Köprü modemin internetini mesh'e taşımaz; yalnızca sayfaya ev ağından
   erişim sağlar.
 
+## İnternetten yönetim (origin)
+
+Köprü düğümü, ayarlanan **origin** sunucusuna (varsayılan
+`https://home.lapidary.me`; `origin/` klasöründeki sunucu herkes tarafından
+kurulabilir) sürekli açık bir WebSocket bağlantısı kurar. Uygulama evi bu
+sunucu üzerinden görür ve yönetir. Ayrıntılar: [docs/cloud.md](docs/cloud.md).
+
+**Uygulamayla (önerilen):** Lapidary Home → *Ev kur*. Uygulama telefonu
+`LapidaryHome` ağına bağlar, köprü olacak düğümü, ev Wi-Fi'ını, şifresini ve
+origin'i sorar, evin kimliğini ve anahtarını üretip karta yazar, sonra evi
+origin'e kaydeder.
+
+**Web sayfasından:** Modeme en yakın düğümün kartında *Ev Wi-Fi ve internet*
+bölümüne modem adını, şifresini ve origin'i girip **Köprüyü kaydet**e basın.
+Sayfa bir **eşleştirme kodu** (`lhome:1:…`) gösterir; uygulamada *Ev ekle →
+Kod ile* bu kodu girin. Kod, düğümün kendi ağına bağlıyken o düğümün sayfasında
+her zaman görünür. Kodu bilen evi yönetebilir; paylaşırken dikkat edin.
+
+Notlar:
+
+- Origin'e yalnızca köprü bağlanır; diğer düğümler mesh üzerinden ulaşır.
+- Bağlantı durumu kartın düğüm bilgisinde görünür: *modem bekleniyor*,
+  *bağlanıyor*, *bağlı* ya da *origin reddetti* (ev henüz uygulamaya
+  eklenmedi veya anahtar yanlış; köprü 30 sn'de bir yeniden dener).
+- ESP8266 sunucu sertifikasını doğrulayamaz; bu yüzden her iki taraf evin
+  anahtarıyla HMAC el sıkışması yapar ve sonraki her mesaj imzalanır. TLS
+  trafiği gizler, kimliği imzalar kanıtlar. Anahtar ağdan hiç geçmez.
+- İnternetten gelen komutlar cihaz komutları, `rename` ve `restart` ile
+  sınırlıdır; köprü, mesh ve origin ayarları yalnız yerelden değişir.
+- Motor dönerken köprü yeni bağlantı başlatmaz (TLS el sıkışması birkaç
+  saniye işlemciyi bloke eder). Kart 160 MHz'te çalışır.
+- Origin'i kapatmak için alanı boş bırakıp köprüyü kaydedin.
+
 ## Mesh ayarlarını değiştirmek
 
 Sayfanın altındaki **Mesh ağı (tüm düğümler)** bölümünden ağ adı, şifre ve
@@ -191,9 +226,12 @@ Güncelleme başlarken motor durur.
 | `src/protocol.*` | LHP sabitleri, cihaz tablosu, komut sonuçları |
 | `src/device.h` | Tüm cihaz türlerinin uyguladığı arayüz |
 | `src/curtain.*` | Step motor, kalibrasyon, fiziksel düğme |
-| `src/settings.*` | EEPROM'da kalıcı ayarlar |
+| `src/settings.*` | EEPROM'da kalıcı ayarlar (1.0.x ayarları otomatik taşınır) |
+| `src/cloud.*` | Köprünün origin bağlantısı (WebSocket, HMAC imzalı) |
 | `src/web.*`, `src/web_ui.h` | HTTP API ve web arayüzü |
 | `docs/protocol.md` | Lapidary Home Protocol |
+| `docs/cloud.md` | Köprü ↔ origin ↔ uygulama protokolü |
+| `origin/` | Origin sunucusu (Go), sunucu paketi ve `fake-bridge` simülatörü |
 
 Flaş aşınmasını azaltmak için ayarlar yalnızca motor durduğunda ya da bir ayar
 değiştiğinde, ve gerçekten değişen bir şey varsa yazılır.

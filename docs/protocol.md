@@ -38,7 +38,8 @@ yalnızca soran düğüme gönderilir.
     "bridge": false, "bridgeSsid": "", "bridgeUp": false,
     "ap": "10.123.45.1", "sta": "", "host": "lapidary-2d15",
     "channel": 6, "meshChannel": 6, "meshSsid": "LapidaryHome",
-    "peers": 2, "uptime": 3600, "heap": 21000
+    "peers": 2, "uptime": 3600, "heap": 21000,
+    "origin": "", "home": "", "cloud": "off"
   }
 }
 ```
@@ -88,7 +89,7 @@ Hedef dışındaki düğümler komutu yok sayar.
 | `cmd`     | `args`                                   | Etki |
 |-----------|------------------------------------------|------|
 | `rename`  | `name` (1–32 bayt UTF-8)                 | Cihaz adını kalıcı olarak değiştirir. |
-| `bridge`  | `ssid`, `password`                       | Ev Wi-Fi köprüsünü ayarlar; boş `ssid` köprüyü kapatır. Düğüm 2 sn sonra yeniden başlar. |
+| `bridge`  | `ssid`, `password`, `origin`?, `home`?, `key`? | Ev Wi-Fi köprüsünü ve isteğe bağlı origin bağlantısını ayarlar (bkz. `cloud.md` §1); boş `ssid` köprüyü kapatır. Düğüm 2 sn sonra yeniden başlar. |
 | `mesh`    | `ssid`?, `password`? (8–63), `channel`? (1–13) | Mesh ayarlarını değiştirir; düğüm 3 sn sonra yeniden başlar. Genelde `to: 0` ile gönderilir. |
 | `restart` | –                                        | Düğümü yeniden başlatır. |
 
@@ -153,7 +154,8 @@ Web arayüzü bu uçları kullanır; başka istemciler de kullanabilir.
 |----------------------------|----------|
 | `GET /`                    | Web arayüzü. |
 | `GET /api/devices`         | `{ "self": id, "devices": [ ... ] }`. Her öğe `id`, `type`, `name`, `fw`, `online`, `local`, `state`, `node` içerir. |
-| `POST /api/cmd`            | Form alanları: `id`, `cmd` ve argümanlar (`percent`, `steps`, `speed`, `accel`, `invert`, `name`, `ssid`, `password`, `channel`). Yerel cihazda sonuç hemen döner (`200`/`409`); uzak cihazda `202 {"pending": true, "seq": n}`. `id=0` tüm düğümlere gönderir. |
+| `GET /api/cloud`           | Bu düğümün köprü/origin ayarı ve bağlantı durumu; `key` yalnız düğümün kendi AP'sinden gelen isteklere (bkz. `cloud.md` §1). |
+| `POST /api/cmd`            | Form alanları: `id`, `cmd` ve argümanlar (`percent`, `steps`, `speed`, `accel`, `invert`, `name`, `ssid`, `password`, `channel`, `origin`, `home`, `key`). Yerel cihazda sonuç hemen döner (`200`/`409`); uzak cihazda `202 {"pending": true, "seq": n}`. `id=0` tüm düğümlere gönderir. |
 | `GET /api/result?seq=n`    | Uzak komutun sonucu: `{ "done": bool, "ok": bool, "error": "..." }`. |
 | `POST /api/update`         | Bu düğüme `firmware.bin` yükler (multipart form), sonra yeniden başlar. |
 

@@ -10,6 +10,7 @@
 
 #include <vector>
 
+#include "cloud.h"
 #include "config.h"
 #include "curtain.h"
 #include "node.h"
@@ -77,6 +78,9 @@ void fillNodeInfo(JsonObject node) {
   node["peers"] = (uint32_t)mesh.getNodeList().size();
   node["uptime"] = millis() / 1000;
   node["heap"] = ESP.getFreeHeap();
+  node["origin"] = settings.cloudOrigin;
+  node["home"] = settings.cloudHome;
+  node["cloud"] = cloudState();
 }
 
 void fillAnnounce(JsonDocument& doc) {
@@ -93,6 +97,7 @@ void broadcastAnnounce() {
   JsonDocument doc;
   fillAnnounce(doc);
   mesh.sendBroadcast(toJson(doc));
+  cloudMarkDirty();
   lastAnnounceAt = millis();
   lastStateAt = lastAnnounceAt;
   stateDirty = false;
@@ -110,6 +115,7 @@ void broadcastState() {
   doc["id"] = mesh.getNodeId();
   device.fillState(doc["state"].to<JsonObject>());
   mesh.sendBroadcast(toJson(doc));
+  cloudMarkDirty();
   lastStateAt = millis();
   stateDirty = false;
 }
@@ -145,6 +151,7 @@ const char* commandRename(JsonObjectConst args) {
   return nullptr;
 }
 
+// Home Wi-Fi bridge and, optionally, its origin link (docs/cloud.md §1).
 const char* commandBridge(JsonObjectConst args) {
   const char* ssid = args["ssid"] | "";
   const char* password = args["password"] | "";
@@ -152,8 +159,26 @@ const char* commandBridge(JsonObjectConst args) {
     if (!validSsid(ssid)) return "bad_args";
     if (strlen(password) > 64 || (password[0] != '\0' && strlen(password) < 8)) return "bad_args";
   }
+  String origin;
+  bool cloudGiven = !args["origin"].isNull();
+  if (cloudGiven) {
+    origin = args["origin"] | "";
+    origin.trim();
+    while (origin.endsWith("/")) origin.remove(origin.length() - 1);
+    if (origin.length() > 0) {
+      if (!validCloudOrigin(origin.c_str())) return "bad_args";
+      if (!validHex(args["home"] | "", 16) || !validHex(args["key"] | "", 64)) return "bad_args";
+    }
+  }
   copyString(settings.bridgeSsid, sizeof(settings.bridgeSsid), ssid);
   copyString(settings.bridgePassword, sizeof(settings.bridgePassword), ssid[0] ? password : "");
+  if (cloudGiven && origin.length() > 0) {
+    copyString(settings.cloudOrigin, sizeof(settings.cloudOrigin), origin.c_str());
+    copyString(settings.cloudHome, sizeof(settings.cloudHome), args["home"] | "");
+    copyString(settings.cloudKey, sizeof(settings.cloudKey), args["key"] | "");
+  } else if ((cloudGiven && origin.length() == 0) || ssid[0] == '\0') {
+    settings.cloudOrigin[0] = settings.cloudHome[0] = settings.cloudKey[0] = '\0';
+  }
   saveSettings();
   scheduleRestart(2000);
   return nullptr;
@@ -208,8 +233,10 @@ void onMeshMessage(uint32_t from, String& msg) {
 
   if (strcmp(type, lhp::MSG_ANNOUNCE) == 0) {
     deviceTable.applyAnnounce(from, m);
+    cloudMarkDirty();
   } else if (strcmp(type, lhp::MSG_STATE) == 0) {
     if (!deviceTable.applyState(from, m)) queryRequested = true;
+    cloudMarkDirty();
   } else if (strcmp(type, lhp::MSG_QUERY) == 0) {
     deviceTable.touch(from);
     sendAnnounceTo(from);
@@ -335,6 +362,10 @@ void scheduleRestart(uint32_t delayMs) {
 
 void haltDevice() { device.halt(); }
 
+bool bridgeMode() { return isBridge; }
+
+bool deviceActive() { return device.isActive(); }
+
 const char* runLocalCommand(const String& cmd, JsonObjectConst args) {
   return executeCommand(cmd, args);
 }
@@ -399,6 +430,7 @@ void setup() {
   setupMesh();
   setupOta();
   setupWebServer();
+  cloudBegin();
 
   Serial.printf("Node %u, mesh '%s' channel %u, AP %s, http://%s.local\n", mesh.getNodeId(),
                 settings.meshSsid, settings.meshChannel, mesh.getAPIP().toString().c_str(),
@@ -446,6 +478,9 @@ void loop() {
 
   handleWebServer();
   ArduinoOTA.handle();
+  device.update();
+
+  cloudLoop();
   device.update();
 
   migrateChannel();

@@ -20,6 +20,10 @@ struct Settings {
   uint8_t invert;           // reverse the motor direction
   int8_t lastDirection;     // +1 = last move was opening, -1 = closing
   uint8_t reserved[6];
+  // cloud (bridge node only), see docs/cloud.md
+  char cloudOrigin[96];     // "https://host[:port]", empty = cloud off
+  char cloudHome[17];       // 16 lowercase hex
+  char cloudKey[65];        // 64 lowercase hex
   uint32_t checksum;
 };
 

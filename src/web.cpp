@@ -7,7 +7,9 @@
 #include <ESPAsyncWebServer.h>
 #include <Updater.h>
 
+#include "cloud.h"
 #include "node.h"
+#include "settings.h"
 #include "web_ui.h"
 
 namespace {
@@ -23,7 +25,7 @@ struct ArgSpec {
 constexpr ArgSpec ARG_SPECS[] = {
     {"percent", 'i'}, {"steps", 'i'},    {"speed", 'i'},    {"accel", 'i'},
     {"invert", 'b'},  {"name", 's'},     {"ssid", 's'},     {"password", 's'},
-    {"channel", 'i'},
+    {"channel", 'i'},  {"origin", 's'},   {"home", 's'},     {"key", 's'},
 };
 
 void sendJson(AsyncWebServerRequest* request, int code, const JsonDocument& doc) {
@@ -97,6 +99,19 @@ void handleResult(AsyncWebServerRequest* request) {
   sendJson(request, 200, doc);
 }
 
+// Cloud settings of this node. The key only goes to clients on the node's own
+// mesh AP (they know the mesh password), never to the home network side.
+void handleCloud(AsyncWebServerRequest* request) {
+  JsonDocument doc;
+  doc["bridge"] = bridgeMode();
+  doc["ssid"] = settings.bridgeSsid;
+  doc["origin"] = settings.cloudOrigin;
+  doc["home"] = settings.cloudHome;
+  if (request->client()->localIP() == apIp()) doc["key"] = settings.cloudKey;
+  doc["cloud"] = cloudState();
+  sendJson(request, 200, doc);
+}
+
 // ---------- firmware upload ----------
 
 void handleUpdateDone(AsyncWebServerRequest* request) {
@@ -138,6 +153,7 @@ void setupWebServer() {
   server.on("/api/devices", HTTP_GET, handleDevices);
   server.on("/api/cmd", HTTP_POST, handleCommand);
   server.on("/api/result", HTTP_GET, handleResult);
+  server.on("/api/cloud", HTTP_GET, handleCloud);
   server.on("/api/update", HTTP_POST, handleUpdateDone, handleUpdateChunk);
   server.onNotFound(handleNotFound);
   server.begin();

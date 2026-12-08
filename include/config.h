@@ -5,7 +5,7 @@
 
 #include <Arduino.h>
 
-#define LH_FIRMWARE_VERSION "1.0.0"
+#define LH_FIRMWARE_VERSION "1.1.0"
 
 // ---------- mesh defaults ----------
 // Every node in one home must share SSID, password and channel.
