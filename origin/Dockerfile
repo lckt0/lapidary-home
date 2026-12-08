@@ -9,7 +9,7 @@ COPY SOURCE-VERSION ./
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=$(cat SOURCE-VERSION)" -o /lh-origin ./cmd/lh-origin
 
 FROM docker.io/library/alpine:3.23
-RUN apk add --no-cache ca-certificates tzdata && adduser -D -H -u 10070 lhome
+RUN apk add --no-cache ca-certificates tzdata && adduser -D -H -u 10070 lhome && install -d -o lhome -g lhome -m 700 /data
 COPY --from=build /lh-origin /usr/local/bin/lh-origin
 ENV LH_ADDR=:8080 LH_DATA=/data TZ=Europe/Istanbul GOMEMLIMIT=96MiB
 USER lhome

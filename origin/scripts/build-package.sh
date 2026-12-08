@@ -10,7 +10,7 @@ mkdir -p "$P"
 cp package/compose.yaml package/package.yaml package/README.md package/.env.example "$P/"
 install -m 755 package/post-install.sh "$P/post-install.sh"
 rm -rf "$P/src"; mkdir -p "$P/src"
-git archive --format=tar HEAD:origin Dockerfile .dockerignore go.mod go.sum cmd internal | tar -x -C "$P/src"
+git -C "$(git rev-parse --show-toplevel)" archive --format=tar HEAD:origin Dockerfile .dockerignore go.mod go.sum cmd internal | tar -x -C "$P/src"
 rev=$(git rev-parse --short HEAD)
 echo "$rev" > "$P/src/SOURCE-VERSION"
 echo "$rev" > "$P/SOURCE-VERSION"
