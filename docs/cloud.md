@@ -11,8 +11,10 @@ Three parts work together:
 A **home** is one mesh. It is identified by `home` (16 lowercase hex characters) and secured by a
 32-byte secret `key` (64 lowercase hex characters). Whoever knows the key owns the home: the app
 learns it during setup and gives it to the origin when it claims the home. The key itself is never
-sent by the bridge, so a man in the middle on the bridge's TLS link (the ESP8266 cannot verify
-certificates) can neither impersonate the bridge nor inject commands: every frame is signed.
+sent by the bridge. The bridge's link is plain WebSocket (TLS does not fit in the ESP8266's heap
+next to the mesh and the web server), so the protocol secures it itself: the handshake proves both
+sides know the key and every later frame is encrypted and authenticated with a per-connection key.
+Someone on the path can see frame sizes and timing, but can neither read, forge nor replay frames.
 
 All MACs are HMAC-SHA256, written as lowercase hex. `K` is the 32 raw bytes of the key.
 
@@ -71,7 +73,10 @@ string after the fourth `:`.
 
 ## 2. Bridge ↔ origin
 
-`GET <origin>/api/v1/hub`, upgraded to a WebSocket (`wss://` for `https://`). Text frames only.
+`GET /api/v1/hub` upgraded to a plain WebSocket (`ws://`, no TLS). For an `https://<host>` origin
+the bridge connects to `<host>:80`; for `http://<host>[:port]` to that port. The reverse proxy in
+front of the origin must therefore pass `/api/v1/hub` on port 80 through instead of redirecting it
+to HTTPS. The handshake uses text messages, everything after it binary messages.
 
 ### Handshake
 
@@ -84,16 +89,20 @@ string after the fourth `:`.
 4. Bridge checks `m2`; on mismatch it closes and retries later.
 5. Both derive the session key `S = HMAC(K, "lh1|session|" + Sn + "|" + Dn)` (32 raw bytes).
 
-### Signed frames
+### Sealed frames
 
-Every later frame is `<mac><json>` where `mac` is the first 16 bytes (32 hex characters) of
-`HMAC(S, dir + ":" + counter + ":" + json)`:
+Every later message is binary: `tag || ciphertext` (encrypt-then-MAC).
 
 - `dir` is `d` for bridge → origin and `s` for origin → bridge.
-- `counter` is the decimal count of signed frames already sent in that direction on this
-  connection, starting at `0`.
+- `counter` is the count of frames already sent in that direction on this connection, starting
+  at `0`.
+- `ciphertext` is the JSON encrypted with ChaCha20 (RFC 7539, block counter 0), key
+  `HMAC(S, "lh1|enc|" + dir)`, nonce = 4 zero bytes followed by `counter` as 64-bit little endian.
+- `tag` is the first 16 raw bytes of `HMAC(S, dir + ":" + counter + ":" + ciphertext)`, with
+  `counter` written in decimal.
 
-A frame with a bad MAC closes the connection. A new connection starts from a new handshake.
+A frame with a bad tag, or a text message, closes the connection. A new connection starts from a
+new handshake, so a key/nonce pair is never reused.
 
 ### Bridge → origin
 
@@ -111,7 +120,7 @@ A frame with a bad MAC closes the connection. A new connection starts from a new
 
 The origin sends a WebSocket ping every 30 s and drops a bridge that has not sent anything for
 90 s. The bridge reconnects with a back-off of 5 s doubling to 60 s and never starts a
-(blocking) TLS connect while a motor is moving.
+(blocking) connect while a motor is moving.
 
 ## 3. App ↔ origin (`<origin>/api/v1`)
 

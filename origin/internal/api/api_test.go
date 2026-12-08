@@ -256,7 +256,8 @@ func TestSignerRejectsTampering(t *testing.T) {
 	s := hub.NewSigner([]byte("k"), "d")
 	frame := s.Sign([]byte(`{"t":"result","rid":1,"ok":true}`))
 	r := hub.NewSigner([]byte("k"), "d")
-	tampered := bytes.Replace(frame, []byte(`true`), []byte(`fals`), 1)
+	tampered := bytes.Clone(frame)
+	tampered[len(tampered)-1] ^= 1
 	if _, ok := r.Open(tampered); ok {
 		t.Fatal("tampered frame accepted")
 	}

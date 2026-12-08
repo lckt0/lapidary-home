@@ -181,13 +181,16 @@ Notlar:
 - Bağlantı durumu kartın düğüm bilgisinde görünür: *modem bekleniyor*,
   *bağlanıyor*, *bağlı* ya da *origin reddetti* (ev henüz uygulamaya
   eklenmedi veya anahtar yanlış; köprü 30 sn'de bir yeniden dener).
-- ESP8266 sunucu sertifikasını doğrulayamaz; bu yüzden her iki taraf evin
-  anahtarıyla HMAC el sıkışması yapar ve sonraki her mesaj imzalanır. TLS
-  trafiği gizler, kimliği imzalar kanıtlar. Anahtar ağdan hiç geçmez.
+- Köprü origin'e TLS'siz, düz WebSocket ile (80 portu) bağlanır: TLS,
+  mesh ve web sunucusunun yanında ESP8266'nın belleğine sığmıyor. Güvenliği
+  protokol kendisi sağlar: iki taraf evin anahtarıyla HMAC el sıkışması
+  yapar, sonraki her mesaj bağlantıya özel anahtarla ChaCha20 ile şifrelenip
+  HMAC ile mühürlenir. Araya giren mesajları okuyamaz, değiştiremez, tekrar
+  oynatamaz. Anahtar ağdan hiç geçmez.
 - İnternetten gelen komutlar cihaz komutları, `rename` ve `restart` ile
   sınırlıdır; köprü, mesh ve origin ayarları yalnız yerelden değişir.
-- Motor dönerken köprü yeni bağlantı başlatmaz (TLS el sıkışması birkaç
-  saniye işlemciyi bloke eder). Kart 160 MHz'te çalışır.
+- Motor dönerken köprü yeni bağlantı başlatmaz (bağlanma işlemciyi kısa
+  süre bloke eder). Kart 160 MHz'te çalışır.
 - Origin'i kapatmak için alanı boş bırakıp köprüyü kaydedin.
 
 ## Mesh ayarlarını değiştirmek
@@ -227,7 +230,7 @@ Güncelleme başlarken motor durur.
 | `src/device.h` | Tüm cihaz türlerinin uyguladığı arayüz |
 | `src/curtain.*` | Step motor, kalibrasyon, fiziksel düğme |
 | `src/settings.*` | EEPROM'da kalıcı ayarlar (1.0.x ayarları otomatik taşınır) |
-| `src/cloud.*` | Köprünün origin bağlantısı (WebSocket, HMAC imzalı) |
+| `src/cloud.*` | Köprünün origin bağlantısı (WebSocket, ChaCha20 + HMAC mühürlü) |
 | `src/web.*`, `src/web_ui.html` | HTTP API ve web arayüzü |
 | `docs/protocol.md` | Lapidary Home Protocol |
 | `docs/cloud.md` | Köprü ↔ origin ↔ uygulama protokolü |

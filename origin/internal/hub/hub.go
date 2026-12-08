@@ -242,7 +242,7 @@ func (b *bridge) send(ctx context.Context, body []byte) error {
 	defer b.writeMu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return b.conn.Write(ctx, websocket.MessageText, b.out.Sign(body))
+	return b.conn.Write(ctx, websocket.MessageBinary, b.out.Sign(body))
 }
 
 func (b *bridge) pending() (uint32, chan Result) {
@@ -414,12 +414,15 @@ func isHex(s string) bool {
 func (h *Hub) readLoop(ctx context.Context, hm *home, b *bridge) error {
 	for {
 		rctx, cancel := context.WithTimeout(ctx, idleLimit)
-		_, data, err := b.conn.Read(rctx)
+		kind, data, err := b.conn.Read(rctx)
 		cancel()
 		if err != nil {
 			return err
 		}
 		body, ok := b.in.Open(data)
+		if kind != websocket.MessageBinary {
+			ok = false
+		}
 		if !ok {
 			b.conn.Close(websocket.StatusPolicyViolation, "bad mac")
 			return errors.New("bad frame mac")

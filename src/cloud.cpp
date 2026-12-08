@@ -2,11 +2,11 @@
 
 #include <ArduinoJson.h>
 #include <ESP8266WiFi.h>
-#include <WebSocketsClient.h>
 
 #include "cloud_crypto.h"
 #include "node.h"
 #include "settings.h"
+#include "ws_client.h"
 
 namespace {
 
@@ -18,14 +18,22 @@ constexpr uint32_t REJECTED_RETRY_MS = 30000;  // the app may claim the home a l
 constexpr uint32_t DIRTY_MIN_INTERVAL_MS = 500;
 constexpr uint32_t KEEPALIVE_MS = 60000;
 constexpr uint32_t COMMAND_TIMEOUT_MS = 10000;
-constexpr size_t TAG_HEX = 32;
+constexpr uint32_t HANDSHAKE_TIMEOUT_MS = 15000;
+constexpr uint32_t LOW_HEAP = 2500;
 
-WebSocketsClient ws;
+WsClient ws;
+String host;
+uint16_t port = 80;
+uint32_t nextAttemptAt = 0;
+uint32_t connectedAt = 0;
+bool linkUp = false;  // TCP/WebSocket open (handshake may be pending)
 State state = State::Off;
 bool enabled = false;
 
 uint8_t homeKey[32];
 uint8_t sessionKey[32];
+uint8_t sendKey[32];     // ChaCha20, bridge -> origin
+uint8_t receiveKey[32];  // ChaCha20, origin -> bridge
 char serverNonce[33];
 char deviceNonce[33];
 bool authed = false;
@@ -66,23 +74,29 @@ void randomNonce(char out[33]) {
   toHex(bytes, sizeof(bytes), out);
 }
 
-void frameTag(char dir, uint32_t counter, const char* body, size_t len, char out[TAG_HEX + 1]) {
-  cloudcrypto::frameTag(sessionKey, dir, counter, body, len, out);
-}
 
 // ---------- sending ----------
 
-void sendSigned(const String& body) {
-  char tag[TAG_HEX + 1];
-  frameTag('d', sentFrames++, body.c_str(), body.length(), tag);
-  String frame;
-  frame.reserve(TAG_HEX + body.length());
-  frame += tag;
-  frame += body;
-  ws.sendTXT(frame);
+// Encrypts `body` in place, tags it and sends it (docs/cloud.md §2). A frame
+// that does not leave would desynchronise the counters, so a failed write
+// drops the link; the next connection starts a fresh session.
+bool sendSigned(String& body) {
+  if (!authed) return false;
+  uint8_t* data = reinterpret_cast<uint8_t*>(body.begin());
+  uint32_t counter = sentFrames++;
+  chacha(sendKey, counter, data, body.length());
+  uint8_t tag[FRAME_TAG];
+  frameTag(sessionKey, 'd', counter, data, body.length(), tag);
+  if (ws.sendBinary(tag, sizeof(tag), data, body.length())) return true;
+  Serial.printf("Cloud: send failed (%u bytes, heap %u)\n", (unsigned)body.length(),
+                (unsigned)ESP.getFreeHeap());
+  ws.stop();
+  return false;
 }
 
 void sendDevices() {
+  // Building the list needs ~2 KB; wait for the heap rather than fail a send.
+  if (ESP.getFreeHeap() < LOW_HEAP) return;
   String body;
   {
     JsonDocument doc;
@@ -154,7 +168,7 @@ void handleHandshake(const char* text) {
     hello["mac"] = macHex;
     String out;
     serializeJson(hello, out);
-    ws.sendTXT(out);
+    ws.sendText(out);
   } else if (strcmp(type, "welcome") == 0) {
     uint8_t mac[32];
     handshakeMac(homeKey, "lh1|srv|", deviceNonce, serverNonce, mac);
@@ -163,14 +177,15 @@ void handleHandshake(const char* text) {
     const char* got = doc["mac"] | "";
     if (strlen(got) != 64 || !equalConstantTime(got, expected, 64)) {
       Serial.println("Cloud: origin failed to authenticate");
-      ws.disconnect();
+      ws.stop();
       return;
     }
     handshakeMac(homeKey, "lh1|session|", serverNonce, deviceNonce, sessionKey);
+    directionKey(sessionKey, 'd', sendKey);
+    directionKey(sessionKey, 's', receiveKey);
     authed = true;
     sentFrames = receivedFrames = 0;
     backoff = BACKOFF_MIN_MS;
-    ws.setReconnectInterval(backoff);
     state = State::Online;
     Serial.println("Cloud: online");
     sendDevices();
@@ -178,26 +193,25 @@ void handleHandshake(const char* text) {
     Serial.printf("Cloud: rejected (%s)\n", (const char*)(doc["reason"] | "?"));
     state = State::Rejected;
     backoff = REJECTED_RETRY_MS;
-    ws.setReconnectInterval(backoff);
-    ws.disconnect();
+    ws.stop();
   }
 }
 
-void handleFrame(const char* text, size_t len) {
-  if (len < TAG_HEX) {
-    ws.disconnect();
-    return;
-  }
-  char tag[TAG_HEX + 1];
-  frameTag('s', receivedFrames, text + TAG_HEX, len - TAG_HEX, tag);
-  if (!equalConstantTime(tag, text, TAG_HEX)) {
+// Checks and decrypts a sealed frame from the origin (in place).
+void handleFrame(String& frame) {
+  size_t len = frame.length();
+  uint8_t* data = reinterpret_cast<uint8_t*>(frame.begin());
+  uint8_t tag[FRAME_TAG];
+  if (len >= FRAME_TAG) frameTag(sessionKey, 's', receivedFrames, data + FRAME_TAG, len - FRAME_TAG, tag);
+  if (len < FRAME_TAG ||
+      !equalConstantTime(reinterpret_cast<const char*>(tag), reinterpret_cast<const char*>(data), FRAME_TAG)) {
     Serial.println("Cloud: bad frame signature");
-    ws.disconnect();
+    ws.stop();
     return;
   }
-  receivedFrames++;
+  chacha(receiveKey, receivedFrames++, data + FRAME_TAG, len - FRAME_TAG);
   JsonDocument doc;
-  if (deserializeJson(doc, text + TAG_HEX, len - TAG_HEX)) return;
+  if (deserializeJson(doc, reinterpret_cast<const char*>(data + FRAME_TAG), len - FRAME_TAG)) return;
   JsonObjectConst m = doc.as<JsonObjectConst>();
   const char* type = m["t"] | "";
   if (strcmp(type, "cmd") == 0) {
@@ -207,32 +221,33 @@ void handleFrame(const char* text, size_t len) {
   }
 }
 
-void onEvent(WStype_t type, uint8_t* payload, size_t length) {
-  switch (type) {
-    case WStype_CONNECTED:
-      authed = false;
-      if (state != State::Rejected) state = State::Connecting;
-      break;
-    case WStype_DISCONNECTED:
-      if (authed) Serial.println("Cloud: disconnected");
-      authed = false;
-      for (auto& p : pending) p.used = false;
-      if (state == State::Online) state = State::Connecting;
-      if (state != State::Rejected) {
-        backoff = min(backoff * 2, BACKOFF_MAX_MS);
-        ws.setReconnectInterval(backoff);
-      }
-      break;
-    case WStype_TEXT:
-      if (authed) {
-        handleFrame(reinterpret_cast<const char*>(payload), length);
-      } else {
-        handleHandshake(reinterpret_cast<const char*>(payload));
-      }
-      break;
-    default:
-      break;
+// The link went down (or a connect failed): forget the session, back off.
+void linkDown() {
+  if (authed) Serial.println("Cloud: disconnected");
+  ws.stop();
+  linkUp = false;
+  authed = false;
+  for (auto& p : pending) p.used = false;
+  if (state == State::Online) state = State::Connecting;
+  nextAttemptAt = millis() + backoff;
+  if (state != State::Rejected) backoff = min(backoff * 2, BACKOFF_MAX_MS);
+}
+
+void attemptConnect() {
+  uint32_t heap = ESP.getFreeHeap();
+  uint32_t started = millis();
+  if (!ws.connect(host, port, "/api/v1/hub")) {
+    Serial.printf("Cloud: %s (heap %u, %u ms)\n", ws.lastError().c_str(), (unsigned)heap,
+                  (unsigned)(millis() - started));
+    linkDown();
+    return;
   }
+  Serial.printf("Cloud: connected in %u ms (heap %u before, %u now)\n", (unsigned)(millis() - started),
+                (unsigned)heap, (unsigned)ESP.getFreeHeap());
+  linkUp = true;
+  authed = false;
+  connectedAt = millis();
+  if (state != State::Rejected) state = State::Connecting;
 }
 
 void checkPending() {
@@ -283,25 +298,20 @@ void cloudBegin() {
   }
   fromHex(settings.cloudKey, homeKey, sizeof(homeKey));
 
-  bool tls = strncmp(settings.cloudOrigin, "https://", 8) == 0;
-  String host(settings.cloudOrigin + (tls ? 8 : 7));
-  uint16_t port = tls ? 443 : 80;
-  int colon = host.indexOf(':');
+  // The hub link is a plain WebSocket: TLS needs ~18 KB of heap that a mesh
+  // bridge does not have. The protocol encrypts and authenticates every frame
+  // itself. "https://host[:port]" → ws://host:80 (the origin answers the hub
+  // path over HTTP too); "http://host[:port]" → that port (default 80).
+  bool https = strncmp(settings.cloudOrigin, "https://", 8) == 0;
+  String hostName(settings.cloudOrigin + (https ? 8 : 7));
+  uint16_t portNumber = 80;
+  int colon = hostName.indexOf(':');
   if (colon > 0) {
-    port = (uint16_t)host.substring(colon + 1).toInt();
-    host.remove(colon);
+    if (!https) portNumber = (uint16_t)hostName.substring(colon + 1).toInt();
+    hostName.remove(colon);
   }
-  if (tls) {
-    // The ESP8266 does not check the certificate (no CA store, Cloudflare
-    // rotates issuers); the HMAC handshake and frame signatures authenticate
-    // both ends instead, TLS only hides the traffic.
-    ws.beginSSL(host.c_str(), port, "/api/v1/hub");
-  } else {
-    ws.begin(host.c_str(), port, "/api/v1/hub");
-  }
-  ws.onEvent(onEvent);
-  ws.setReconnectInterval(backoff);
-  // Library heartbeat off: the origin pings every 30 s and we answer.
+  host = hostName;
+  port = portNumber;
   state = State::Wifi;
   Serial.printf("Cloud: origin %s home %s\n", settings.cloudOrigin, settings.cloudHome);
 }
@@ -310,15 +320,44 @@ void cloudLoop() {
   if (!enabled) return;
   if (WiFi.status() != WL_CONNECTED) {
     if (state != State::Rejected) state = State::Wifi;
-    if (ws.isConnected()) ws.disconnect();
+    if (linkUp) linkDown();
     return;
   }
   if (state == State::Wifi) state = State::Connecting;
-  // A connect blocks for the TCP + TLS handshake (a few seconds); keep the
-  // motor smooth by never starting one while it moves.
-  if (!ws.isConnected() && deviceActive()) return;
-  ws.loop();
-  if (!authed) return;
+  if (!linkUp) {
+    // A connect blocks for the TCP + TLS handshake (a few seconds); keep the
+    // motor smooth by never starting one while it moves.
+    if ((int32_t)(millis() - nextAttemptAt) < 0 || deviceActive()) return;
+    attemptConnect();
+    return;
+  }
+  if (!ws.connected()) {
+    linkDown();
+    return;
+  }
+  String message;
+  bool binary = false;
+  for (int i = 0; i < 4 && linkUp && ws.poll(message, binary); i++) {
+    if (authed && binary) {
+      handleFrame(message);
+    } else if (!authed && !binary) {
+      handleHandshake(message.c_str());
+    } else {
+      ws.stop();  // a text frame after the handshake, or binary before it
+    }
+  }
+  if (!linkUp) return;
+  if (!ws.connected()) {
+    linkDown();
+    return;
+  }
+  if (!authed) {
+    if (millis() - connectedAt > HANDSHAKE_TIMEOUT_MS) {
+      Serial.println("Cloud: handshake timed out");
+      linkDown();
+    }
+    return;
+  }
   checkPending();
   uint32_t now = millis();
   if ((dirty && now - lastSentAt >= DIRTY_MIN_INTERVAL_MS) || now - lastSentAt >= KEEPALIVE_MS) {

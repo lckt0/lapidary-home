@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"bytes"
 	"encoding/hex"
 	"strings"
 	"testing"
@@ -21,9 +20,17 @@ func TestVectors(t *testing.T) {
 	if got := hex.EncodeToString(session); got != "fe692c3274bcafcc28d5a14d21705ecd3cd6f10fcf189be3cb6a15d5f7c51a18" {
 		t.Errorf("session %s", got)
 	}
+	// Sealed frames computed with Python's cryptography package (an independent
+	// ChaCha20) — test/host/run.sh checks the firmware against the same values.
 	body := []byte(`{"t":"result","rid":7,"ok":true}`)
 	frame := NewSigner(session, "d").Sign(body)
-	if want := append([]byte("00ea343513e7b0187e5e0152de42a7f4"), body...); !bytes.Equal(frame, want) {
-		t.Errorf("frame %s", frame)
+	if got := hex.EncodeToString(frame); got != "ecbc8ea47b1c8e5b4c0fef53457e717fdabe960519ab09bbbdf3a87fd2d15bc6129382ebe240fe2efb7e7e6a30098502" {
+		t.Errorf("d0 frame %s", got)
+	}
+	in := NewSigner(session, "s")
+	in.counter = 5
+	want, _ := hex.DecodeString("a17ae0c539571134a5fbfd41ec0917188ae702a83c60294141bed8ac")
+	if got, ok := in.Open(want); !ok || string(got) != `{"t":"sync"}` {
+		t.Errorf("s5 open %q %v", got, ok)
 	}
 }

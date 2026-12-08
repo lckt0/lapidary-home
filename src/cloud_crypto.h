@@ -2,6 +2,7 @@
 // BearSSL, so test/host can build it on a PC and check it against the origin.
 #pragma once
 
+#include <bearssl/bearssl_block.h>
 #include <bearssl/bearssl_hmac.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -58,14 +59,32 @@ inline bool equalConstantTime(const char* a, const char* b, size_t len) {
   return diff == 0;
 }
 
-// Frame tag: first 16 bytes of HMAC(session, dir ":" counter ":" body), hex.
-inline void frameTag(const uint8_t session[32], char dir, uint32_t counter, const char* body, size_t len,
-                     char out[33]) {
+constexpr size_t FRAME_TAG = 16;
+
+// Per-direction encryption key: HMAC(session, "lh1|enc|" dir).
+inline void directionKey(const uint8_t session[32], char dir, uint8_t out[32]) {
+  char label[10] = "lh1|enc|";
+  label[8] = dir;
+  label[9] = '\0';
+  Hmac(session, 32).add(label).finish(out);
+}
+
+// ChaCha20 (RFC 7539) with nonce = 4 zero bytes + counter (64-bit LE), block
+// counter 0; encrypts or decrypts in place.
+inline void chacha(const uint8_t key[32], uint64_t counter, uint8_t* data, size_t len) {
+  uint8_t iv[12] = {0};
+  for (int i = 0; i < 8; i++) iv[4 + i] = (uint8_t)(counter >> (8 * i));
+  br_chacha20_ct_run(key, iv, 0, data, len);
+}
+
+// Frame tag: first 16 bytes of HMAC(session, dir ":" counter ":" ciphertext).
+inline void frameTag(const uint8_t session[32], char dir, uint32_t counter, const uint8_t* ciphertext,
+                     size_t len, uint8_t out[FRAME_TAG]) {
   char prefix[16];
   snprintf(prefix, sizeof(prefix), "%c:%u:", dir, (unsigned)counter);
   uint8_t mac[32];
-  Hmac(session, 32).add(prefix).add(body, len).finish(mac);
-  toHex(mac, 16, out);
+  Hmac(session, 32).add(prefix).add(reinterpret_cast<const char*>(ciphertext), len).finish(mac);
+  memcpy(out, mac, FRAME_TAG);
 }
 
 // Handshake values; `out` receives 32 raw bytes.

@@ -4,13 +4,14 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"strconv"
+
+	"golang.org/x/crypto/chacha20"
 )
 
 // Wire format of docs/cloud.md §2.
-
-const macHexLen = 32 // 16 bytes of HMAC-SHA256
 
 func mac(key []byte, msg string) []byte {
 	m := hmac.New(sha256.New, key)
@@ -42,35 +43,61 @@ func SessionKey(key []byte, serverNonce, deviceNonce string) []byte {
 	return mac(key, "lh1|session|"+serverNonce+"|"+deviceNonce)
 }
 
-// Signer signs or checks the frames of one direction of a connection.
+// Signer seals or opens the frames of one direction of a connection: the JSON
+// is encrypted with ChaCha20 (key HMAC(S, "lh1|enc|"+dir), nonce = 4 zero
+// bytes + the frame counter as 64-bit little endian) and the ciphertext is
+// authenticated with HMAC(S, dir ":" counter ":" ciphertext), first 16 bytes.
+// Frame = tag || ciphertext, sent as a binary WebSocket message.
 type Signer struct {
-	key     []byte
+	macKey  []byte
+	encKey  []byte
 	dir     string
 	counter uint64
 }
 
-func NewSigner(session []byte, dir string) *Signer { return &Signer{key: session, dir: dir} }
+const tagLen = 16
 
-func (s *Signer) tag(body []byte) string {
-	return macHex(s.key, s.dir+":"+strconv.FormatUint(s.counter, 10)+":"+string(body))[:macHexLen]
+func NewSigner(session []byte, dir string) *Signer {
+	return &Signer{macKey: session, encKey: mac(session, "lh1|enc|"+dir), dir: dir}
 }
 
-// Sign returns the frame for body and advances the counter.
+func (s *Signer) tag(ciphertext []byte) []byte {
+	m := hmac.New(sha256.New, s.macKey)
+	m.Write([]byte(s.dir + ":" + strconv.FormatUint(s.counter, 10) + ":"))
+	m.Write(ciphertext)
+	return m.Sum(nil)[:tagLen]
+}
+
+func (s *Signer) crypt(dst, src []byte) {
+	var nonce [chacha20.NonceSize]byte
+	binary.LittleEndian.PutUint64(nonce[4:], s.counter)
+	c, err := chacha20.NewUnauthenticatedCipher(s.encKey, nonce[:])
+	if err != nil {
+		panic(err)
+	}
+	c.XORKeyStream(dst, src)
+}
+
+// Sign returns the sealed frame for body and advances the counter.
 func (s *Signer) Sign(body []byte) []byte {
-	t := s.tag(body)
+	frame := make([]byte, tagLen+len(body))
+	s.crypt(frame[tagLen:], body)
+	copy(frame, s.tag(frame[tagLen:]))
 	s.counter++
-	return append([]byte(t), body...)
+	return frame
 }
 
 // Open checks a frame and returns its JSON body.
 func (s *Signer) Open(frame []byte) ([]byte, bool) {
-	if len(frame) < macHexLen {
+	if len(frame) < tagLen {
 		return nil, false
 	}
-	body := frame[macHexLen:]
-	if !hmac.Equal([]byte(s.tag(body)), frame[:macHexLen]) {
+	ciphertext := frame[tagLen:]
+	if !hmac.Equal(s.tag(ciphertext), frame[:tagLen]) {
 		return nil, false
 	}
+	body := make([]byte, len(ciphertext))
+	s.crypt(body, ciphertext)
 	s.counter++
 	return body, true
 }

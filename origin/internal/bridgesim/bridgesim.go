@@ -244,7 +244,7 @@ func (b *Bridge) Run(ctx context.Context) error {
 	send := func(body []byte) error {
 		writeMu.Lock()
 		defer writeMu.Unlock()
-		return conn.Write(ctx, websocket.MessageText, out.Sign(body))
+		return conn.Write(ctx, websocket.MessageBinary, out.Sign(body))
 	}
 	if err := send(b.devicesJSON()); err != nil {
 		return err

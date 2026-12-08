@@ -23,12 +23,21 @@ int main() {
   handshakeMac(key, "lh1|session|", sn, dn, session);
   toHex(session, 32, hex);
   printf("session %s\n", hex);
-  const char* body = "{\"t\":\"result\",\"rid\":7,\"ok\":true}";
-  char tag[33];
-  frameTag(session, 'd', 0, body, strlen(body), tag);
-  printf("tag-d0 %s\n", tag);
-  frameTag(session, 's', 12345, body, strlen(body), tag);
-  printf("tag-s12345 %s\n", tag);
+  // Sealed frames: tag || ChaCha20 ciphertext.
+  auto seal = [&](char dir, uint32_t counter, const char* body) {
+    uint8_t buf[256], dirKey[32], tag[FRAME_TAG];
+    size_t len = strlen(body);
+    memcpy(buf, body, len);
+    directionKey(session, dir, dirKey);
+    chacha(dirKey, counter, buf, len);
+    frameTag(session, dir, counter, buf, len, tag);
+    char out[2 * (FRAME_TAG + sizeof(buf)) + 1];
+    toHex(tag, FRAME_TAG, out);
+    toHex(buf, len, out + 2 * FRAME_TAG);
+    printf("seal-%c%u %s\n", dir, (unsigned)counter, out);
+  };
+  seal('d', 0, "{\"t\":\"result\",\"rid\":7,\"ok\":true}");
+  seal('s', 5, "{\"t\":\"sync\"}");
   printf("eq %d %d\n", equalConstantTime("abc", "abc", 3), equalConstantTime("abc", "abd", 3));
   return 0;
 }

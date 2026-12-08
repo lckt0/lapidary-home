@@ -31,6 +31,13 @@ services:
       traefik.http.routers.lhome.tls.certresolver: le
       traefik.http.routers.lhome.middlewares: lhome-cf-only
       traefik.http.middlewares.lhome-cf-only.ipallowlist.sourcerange: ${CF_IP_RANGES}
+      # The ESP8266 bridges cannot afford TLS: they reach the hub over plain ws:// on port 80 (frames are
+      # sealed by the protocol, docs/cloud.md §2). Needs the web entrypoint's HTTPS redirect at priority 1.
+      traefik.http.routers.lhome-hub.rule: Host(`${DOMAIN}`) && Path(`/api/v1/hub`)
+      traefik.http.routers.lhome-hub.entrypoints: web
+      traefik.http.routers.lhome-hub.priority: "100"
+      traefik.http.routers.lhome-hub.middlewares: lhome-cf-only
+      traefik.http.routers.lhome-hub.service: lhome
       traefik.http.services.lhome.loadbalancer.server.port: "8080"
 
 networks:
